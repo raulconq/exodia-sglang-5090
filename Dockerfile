@@ -10,7 +10,9 @@ RUN apt-get update -qq \
     && chmod 700 /root/.ssh \
     && sed -i 's/#PermitRootLogin prohibit-password/PermitRootLogin yes/' /etc/ssh/sshd_config || true
 
-RUN pip install --no-cache-dir -q "huggingface_hub[hf_xet]>=0.30.0" safetensors
+RUN pip install --no-cache-dir -q "huggingface_hub[hf_xet]>=0.30.0" safetensors uv \
+    && (uv venv /opt/search-vllm --python 3.12 || uv venv /opt/search-vllm) \
+    && uv pip install --python /opt/search-vllm/bin/python --no-cache -q vllm
 
 RUN if [ -n "$SM120_CACHE_URL" ]; then \
       curl -fsSL "$SM120_CACHE_URL" | tar -xz -C /root/.cache; \
