@@ -1,0 +1,34 @@
+FROM lmsysorg/sglang:dev-cu13-muse-glimmer-15
+
+LABEL exodia.variant="muse-15" \
+      exodia.default_hf_repo="rconq/exodia-muse-omni-v1-nvfp4" \
+      exodia.drafter_hf_repo="meta-models/Muse-Glimmer-1.5-30B-NVFP4-assistant"
+
+# Avoid 15-minute SM120 FP8 DeepGEMM JIT warmup when loading mixed NVFP4/FP8 Muse checkpoints.
+ENV SGLANG_ENABLE_JIT_DEEPGEMM=0 \
+    HF_XET_HIGH_PERFORMANCE=1
+
+RUN apt-get update -qq \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+       openssh-server curl ca-certificates ffmpeg \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /var/run/sshd /root/.ssh /root/.cache /workspace/models /workspace/merged /workspace/logs /workspace/footage-models \
+    && chmod 700 /root/.ssh \
+    && sed -i 's/#PermitRootLogin prohibit-password/PermitRootLogin yes/' /etc/ssh/sshd_config || true
+
+# Install hf_xet + uv without upgrading the base image's pinned transformers/huggingface_hub/torch,
+# then build the isolated /opt/footage-models venv (OWL-ViT, DINOv2, WhisperX) for unified PRO 6000 cards.
+RUN pip install --no-cache-dir -q hf_xet uv \
+    && python3 -c "import sglang, transformers, huggingface_hub, hf_xet, safetensors, torch; print('sglang-muse OK:', torch.__version__, transformers.__version__, huggingface_hub.__version__)" \
+    && (uv venv /opt/footage-models --python 3.12 || uv venv /opt/footage-models) \
+    && uv pip install --python /opt/footage-models/bin/python --no-cache -q \
+       --index-strategy unsafe-best-match \
+       --extra-index-url https://download.pytorch.org/whl/cu128 \
+       "torch==2.8.0+cu128" "torchaudio==2.8.0+cu128" "torchvision==0.23.0+cu128" \
+       "onnxruntime-gpu>=1.22.0" \
+       "transformers==4.57.6" "huggingface_hub[hf_xet]>=0.30.0" "safetensors>=0.4.5" \
+       "tokenizers>=0.20.0" "pillow>=10.0.0" "numpy>=2.1.0,<2.6" \
+       "opencv-python-headless>=4.10.0" "whisperx==3.8.6" \
+    && uv pip uninstall --python /opt/footage-models/bin/python onnxruntime \
+    && uv pip install --python /opt/footage-models/bin/python --no-cache -q --reinstall-package onnxruntime-gpu "onnxruntime-gpu>=1.22.0" \
+    && /opt/footage-models/bin/python -c "import torch, onnxruntime as ort, transformers, cv2, whisperx; assert '12.8' in (torch.version.cuda or ''), torch.version.cuda; assert 'CUDAExecutionProvider' in ort.get_available_providers(), ort.get_available_providers(); print('footage-models OK:', torch.__version__, ort.__version__, ort.get_available_providers())"
